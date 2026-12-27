@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
         Bitmap img = Bitmap.createBitmap(360, 360, Bitmap.Config.RGB_565);
         for (int x = 0; x < 360; x++) for (int y = 0; y < 360; y++) img.setPixel(x, y, m.get(x, y) ? Color.BLACK : Color.WHITE);
         qr.setImageBitmap(img);
-        info.setText("Quét trong 2 phút (cùng Wi-Fi)\nhttp://" + ip() + ":8080");
+        info.setText("Quét trong 2 phút (cùng Wi-Fi)\nhttp://" + ip() + ":8080\nMáy chủ: " + (MonitorService.webError == null ? "đang chạy" : "LỖI " + MonitorService.webError));
       } catch (Exception e) { info.setText(e.toString()); }
     });
     test.setOnClickListener(v -> {
@@ -54,11 +54,15 @@ public class MainActivity extends Activity {
     });
   }
   static String ip() {
+    String best = "0.0.0.0"; int score = 0;
     try {
-      for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces()))
+      for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+        String name = n.getName();
+        int sc = name.startsWith("wlan") ? 3 : name.startsWith("eth") ? 2 : 1;
         for (InetAddress a : Collections.list(n.getInetAddresses()))
-          if (!a.isLoopbackAddress() && a instanceof Inet4Address) return a.getHostAddress();
+          if (n.isUp() && !a.isLoopbackAddress() && a instanceof Inet4Address && sc > score) { best = a.getHostAddress(); score = sc; }
+      }
     } catch (Exception e) {}
-    return "0.0.0.0";
+    return best;
   }
 }

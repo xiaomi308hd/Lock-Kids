@@ -7,6 +7,7 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 public class MonitorService extends Service {
+  static String webError = "dịch vụ chưa chạy";
   final Handler h = new Handler();
   Web web; View cover; String front = ""; long lastQuery, lastTick;
   public IBinder onBind(Intent i) { return null; }
@@ -18,7 +19,7 @@ public class MonitorService extends Service {
       n.setChannelId("m");
     }
     startForeground(1, n.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Khoá Trẻ Em đang chạy").build());
-    try { web = new Web(this); web.start(); } catch (Exception e) { android.util.Log.e("TVTime", "web", e); }
+    try { web = new Web(this); web.start(); webError = null; } catch (Exception e) { webError = e.toString(); android.util.Log.e("TVTime", "web", e); }
     lastTick = SystemClock.elapsedRealtime();
     lastQuery = System.currentTimeMillis() - 3600000;
     h.post(tick);
