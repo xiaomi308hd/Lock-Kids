@@ -15,19 +15,20 @@ public class Web extends NanoHTTPD {
     SharedPreferences p = c.getSharedPreferences("s", 0);
     String t = q.getParms().get("t");
     if (t != null && t.equals(token) && System.currentTimeMillis() < expires) {
-      token = null;
-      String id = UUID.randomUUID().toString();
-      p.edit().putString("session", id).apply();
+      p.edit().putString("session", t).putBoolean("pending", true).apply();
       if (!p.contains("pin"))
         p.edit().putString("pin", String.valueOf(100000 + new java.security.SecureRandom().nextInt(900000))).apply();
-      setHidden(true);
       Response r = redirect();
-      r.addHeader("Set-Cookie", "s=" + id + "; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict");
+      r.addHeader("Set-Cookie", "s=" + t + "; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax");
       return r;
     }
     String id = p.getString("session", null);
     if (id == null || !id.equals(q.getCookies().read("s")))
       return page("<h3>Hãy quét mã QR mới trên TV</h3>");
+    if (p.getBoolean("pending", false)) {
+      p.edit().putBoolean("pending", false).putBoolean("paired", true).apply();
+      setHidden(true);
+    }
     Set<String> locked = new HashSet<>(p.getStringSet("locked", new HashSet<String>()));
     if (q.getMethod() == Method.POST) {
       try { q.parseBody(new HashMap<String, String>()); } catch (Exception e) { return page("Lỗi"); }

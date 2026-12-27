@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     setContentView(l);
     ok.setOnClickListener(v -> {
       String s = pin.getText().toString();
-      if (p.contains("pin") && !s.equals(p.getString("pin", ""))) { info.setText("PIN chưa đúng"); return; }
+      if (p.getBoolean("paired", false) && !s.equals(p.getString("pin", ""))) { info.setText("PIN chưa đúng"); return; }
       pin.setText("");
       String url = "http://" + ip() + ":8080/?t=" + Web.newToken();
       try {
