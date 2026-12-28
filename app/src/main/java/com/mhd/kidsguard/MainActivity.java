@@ -23,11 +23,27 @@ public class MainActivity extends Activity {
     AdminReceiver.protect(this);
     if (!Adb.granted(this)) Adb.grant(this);
     LinearLayout l = new LinearLayout(this);
-    l.setOrientation(LinearLayout.VERTICAL); l.setGravity(Gravity.CENTER); l.setBackgroundColor(0xFFE8710A);
+    l.setOrientation(LinearLayout.VERTICAL); l.setGravity(Gravity.CENTER);
+    l.setPadding(32, 28, 32, 28); l.setBackgroundResource(R.drawable.tv_message_bg);
+    LinearLayout panel = new LinearLayout(this);
+    panel.setOrientation(LinearLayout.VERTICAL); panel.setGravity(Gravity.CENTER);
+    panel.setPadding(36, 28, 36, 28);
+    android.graphics.drawable.GradientDrawable card = new android.graphics.drawable.GradientDrawable();
+    card.setColor(0xF8FFFFFF); card.setCornerRadius(32); card.setStroke(2, 0xFFFFD27A);
+    panel.setBackground(card);
+    TextView title = new TextView(this); title.setText("KHOÁ TRẺ EM");
+    title.setTextColor(0xFFB94C00); title.setTextSize(28); title.setGravity(Gravity.CENTER);
+    title.setTypeface(null, android.graphics.Typeface.BOLD);
     qr = new ImageView(this); info = new TextView(this); fresh = new Button(this);
-    info.setGravity(Gravity.CENTER); info.setTextColor(Color.WHITE); info.setTextSize(16);
-    fresh.setText("Làm mới mã"); fresh.setOnClickListener(v -> show());
-    l.addView(qr, 360, 360); l.addView(info); l.addView(fresh, 360, -2);
+    info.setGravity(Gravity.CENTER); info.setTextColor(0xFF713000); info.setTextSize(16);
+    info.setPadding(12, 12, 12, 12);
+    fresh.setText("Làm mới mã"); fresh.setTextColor(0xFF713000);
+    fresh.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFFD27A));
+    fresh.setOnClickListener(v -> show());
+    panel.addView(title, new LinearLayout.LayoutParams(-1, -2));
+    panel.addView(qr, 360, 360); panel.addView(info);
+    panel.addView(fresh, 360, -2);
+    l.addView(panel, new LinearLayout.LayoutParams(-2, -2));
     setContentView(l);
   }
   public void onResume() { super.onResume(); show(); h.postDelayed(watch, 2000); }
