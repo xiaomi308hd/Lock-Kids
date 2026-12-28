@@ -12,7 +12,7 @@ import java.net.*;
 import java.util.*;
 public class MainActivity extends Activity {
   final Handler h = new Handler();
-  ImageView qr; TextView info; Button fresh;
+  android.widget.EditText pinBox; ImageView qr; TextView info; Button fresh;
   boolean allowed() {
     SharedPreferences p = getSharedPreferences("s", 0);
     return !p.getBoolean("paired", false) || System.currentTimeMillis() < p.getLong("grantUntil", 0);
@@ -43,6 +43,17 @@ public class MainActivity extends Activity {
     panel.addView(title, new LinearLayout.LayoutParams(-1, -2));
     panel.addView(qr, 360, 360); panel.addView(info);
     panel.addView(fresh, 360, -2);
+    pinBox = new android.widget.EditText(this); pinBox.setHint("Nhập PIN rồi bấm OK để hiện mã QR");
+    pinBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+    pinBox.setOnEditorActionListener((v, id, ev) -> {
+      SharedPreferences p = getSharedPreferences("s", 0);
+      if (pinBox.getText().toString().equals(p.getString("pin", ""))) {
+        p.edit().putLong("grantUntil", System.currentTimeMillis() + 120000).apply();
+        pinBox.setText(""); show();
+      }
+      return true;
+    });
+    panel.addView(pinBox, 360, -2);
     l.addView(panel, new LinearLayout.LayoutParams(-2, -2));
     setContentView(l);
   }
@@ -57,6 +68,7 @@ public class MainActivity extends Activity {
     }
   };
   void show() {
+    pinBox.setVisibility(allowed() ? 8 : 0);
     if (!allowed()) {
       qr.setImageDrawable(null); fresh.setEnabled(false);
       info.setText("Đã kết nối. Muốn thêm người quản lý,\nhãy bấm \"Cấp quyền quản lý\" trên điện thoại.");

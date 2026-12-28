@@ -44,7 +44,8 @@ public class Web extends NanoHTTPD {
       else if (act.equals("share")) {
         p.edit().putLong("grantUntil", System.currentTimeMillis() + 120000).apply();
         setHidden(false);
-        c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        Adb.run(c, "input keyevent 224; am start -n com.mhd.kidsguard/.MainActivity");
       } else if (act.equals("release")) {
         if (p.getString("pin", "").equals(q.getParms().get("pin"))) { AdminReceiver.release(c); setHidden(false); }
         else return page("<div class=c>PIN chưa đúng. <a href=/>Quay lại</a></div>");
@@ -94,7 +95,9 @@ public class Web extends NanoHTTPD {
       } else if (k != null) {
         long left = p.getLong("r_" + k, 0);
         if (act.equals("lock")) { if (!locked.remove(k)) locked.add(k); }
-        else { locked.add(k); left = Math.max(0, Math.min(36000000L, left + (act.equals("plus") ? 300000 : -300000))); }
+        else if (act.equals("save")) {
+          try { left = Math.max(0, Math.min(600, Integer.parseInt(q.getParms().get("m").trim()))) * 60000L; locked.add(k); } catch (Exception e) {}
+        }
         p.edit().putStringSet("locked", locked).putLong("r_" + k, left).apply();
       }
       return redirect();
@@ -108,11 +111,12 @@ public class Web extends NanoHTTPD {
       total += used;
       boolean on = locked.contains(k);
       list.append("<form method=post class=c><input type=hidden name=p value='").append(k)
-        .append("'><div class=row><div class=g><b>").append(android.text.TextUtils.htmlEncode(a.getValue()))
+        .append("'><button name=a value=save style=display:none></button><div class=row><div class=g><b>").append(android.text.TextUtils.htmlEncode(a.getValue()))
         .append("</b><small>Đã xem hôm nay: ").append(used / 60000).append(" phút</small></div><button class='k")
         .append(on ? " on" : "").append("' name=a value=lock aria-label='Khoá hoặc mở khoá'>").append(on ? "🔒" : "🔓")
-        .append("</button></div><div class=row><button name=a value=minus>−5</button><div class='g mid'>")
-        .append(on ? "Còn " + left + " phút" : "Không giới hạn").append("</div><button name=a value=plus>+5</button></div></form>");
+        .append("</button></div><small>").append(on ? "Còn " + left + " phút" : "Không giới hạn")
+        .append("</small><div class=row><input type=number name=m min=0 max=600 inputmode=numeric style='flex:1;min-width:0' value=").append(left)
+        .append("> phút <button name=a value=save>Lưu</button></div></form>");
     }
     String head = "<h2>Khoá Trẻ Em</h2><div class='c mid'>Tổng thời gian xem hôm nay<div class=big>" + total / 3600000 + " giờ " + total / 60000 % 60 + " phút</div>PIN bố mẹ: <b>" + p.getString("pin", "") + "</b></div>";
     if (!Adb.granted(c)) head += "<form method=post class=c>App đang thiếu quyền nên chưa khoá được. Bấm cấp quyền, rồi chấp nhận hộp thoại trên TV.<button class=w name=a value=grant>Cấp quyền còn thiếu</button></form>";

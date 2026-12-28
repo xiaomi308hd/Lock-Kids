@@ -20,9 +20,43 @@ public class MonitorService extends Service {
     }
     startForeground(1, n.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Khoá Trẻ Em đang chạy").build());
     try { web = new Web(this); web.start(); webError = null; } catch (Exception e) { webError = e.toString(); android.util.Log.e("TVTime", "web", e); }
+    ((android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
+      .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "kidsguard").acquire();
+    ((AlarmManager) getSystemService(ALARM_SERVICE)).setRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+      SystemClock.elapsedRealtime() + 60000, 60000,
+      PendingIntent.getBroadcast(this, 0, new Intent(this, BootReceiver.class), Build.VERSION.SDK_INT >= 23 ? 0x04000000 : 0));
     lastTick = SystemClock.elapsedRealtime();
     lastQuery = System.currentTimeMillis() - 3600000;
     h.post(tick);
+  }
+  String cls = ""; View guard; long allowUntil;
+  void closeGuard(boolean ok) {
+    drop(guard); guard = null; cls = "";
+    if (ok) allowUntil = SystemClock.elapsedRealtime() + 60000;
+    else startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  }
+  void askPin(final String pin) {
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL); box.setGravity(Gravity.CENTER); box.setBackgroundColor(0xFFC65A00);
+    final TextView t = new TextView(this);
+    final String title = "Nhập PIN bố mẹ để gỡ ứng dụng\n";
+    t.setText(title); t.setTextSize(26); t.setTextColor(Color.WHITE); t.setGravity(Gravity.CENTER);
+    box.addView(t);
+    GridLayout g = new GridLayout(this); g.setColumnCount(3);
+    final StringBuilder typed = new StringBuilder();
+    for (final String key : new String[]{"1","2","3","4","5","6","7","8","9","Huỷ","0","Xoá"}) {
+      Button b = new Button(this); b.setText(key);
+      b.setOnClickListener(v -> {
+        if (key.equals("Huỷ")) { closeGuard(false); return; }
+        if (key.equals("Xoá")) typed.setLength(0); else typed.append(key);
+        if (typed.toString().equals(pin)) { closeGuard(true); return; }
+        if (typed.length() >= pin.length()) typed.setLength(0);
+        t.setText(title + "••••••".substring(0, Math.min(6, typed.length())));
+      });
+      g.addView(b);
+    }
+    box.addView(g, new LinearLayout.LayoutParams(-2, -2));
+    if (add(box)) { guard = box; g.getChildAt(0).requestFocus(); }
   }
   public int onStartCommand(Intent i, int f, int id) { return START_STICKY; }
   public void onDestroy() { h.removeCallbacksAndMessages(null); clearWarning(); if (web != null) web.stop(); }
@@ -36,10 +70,21 @@ public class MonitorService extends Service {
       UsageEvents.Event e = new UsageEvents.Event();
       while (ev != null && ev.hasNextEvent()) {
         ev.getNextEvent(e);
-        if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) front = e.getPackageName();
+        if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) { front = e.getPackageName(); cls = "" + e.getClassName(); }
       }
       SharedPreferences p = getSharedPreferences("s", 0);
       boolean on = ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+      if (web == null || !web.isAlive()) {
+        try { web = new Web(MonitorService.this); web.start(); webError = null; } catch (Exception x) { webError = x.toString(); }
+      }
+      long hideAt = p.getLong("hideAt", 0);
+      if (hideAt > 0 && wall > hideAt) {
+        p.edit().remove("hideAt").apply();
+        if (p.getBoolean("paired", false))
+          getPackageManager().setComponentEnabledSetting(new ComponentName(MonitorService.this, "com.mhd.kidsguard.Launcher"), 2, 1);
+      }
+      if (guard != null) return;
+      if (on && cls.contains("Uninstall") && p.contains("pin") && now > allowUntil) { askPin(p.getString("pin", "")); return; }
       java.util.Set<String> locked = p.getStringSet("locked", new java.util.HashSet<String>());
       remote(p);
       if (cover != null) {
