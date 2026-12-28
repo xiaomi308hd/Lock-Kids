@@ -14,49 +14,118 @@ public class Web extends NanoHTTPD {
   public synchronized Response serve(IHTTPSession q) {
     SharedPreferences p = c.getSharedPreferences("s", 0);
     String t = q.getParms().get("t");
+    Set<String> ids = new HashSet<>(p.getStringSet("sessions", new HashSet<String>()));
+    if (p.contains("session")) ids.add(p.getString("session", ""));
     if (t != null && t.equals(token) && System.currentTimeMillis() < expires) {
-      p.edit().putString("session", t).putBoolean("pending", true).apply();
-      if (!p.contains("pin"))
-        p.edit().putString("pin", String.valueOf(100000 + new java.security.SecureRandom().nextInt(900000))).apply();
+      ids.add(t);
+      SharedPreferences.Editor e = p.edit().putStringSet("sessions", ids).putString("pending", t).remove("session");
+      if (!p.contains("pin")) e.putString("pin", String.valueOf(100000 + new java.security.SecureRandom().nextInt(900000)));
+      e.apply();
       Response r = redirect();
-      r.addHeader("Set-Cookie", "s=" + t + "; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax");
+      r.addHeader("Set-Cookie", "s=" + t + "; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax");
       return r;
     }
-    String id = p.getString("session", null);
-    if (id == null || !id.equals(q.getCookies().read("s")))
-      return page("<h3>Hãy quét mã QR mới trên TV</h3>");
-    if (p.getBoolean("pending", false)) {
-      p.edit().putBoolean("pending", false).putBoolean("paired", true).apply();
+    String id = q.getCookies().read("s");
+    if (id == null || !ids.contains(id)) return page("<div class=c>Hãy quét mã QR trên TV</div>");
+    Object pend = p.getAll().get("pending");
+    if (id.equals(pend)) {
+      p.edit().remove("pending").putBoolean("paired", true).putLong("grantUntil", 0).apply();
       setHidden(true);
     }
+    MonitorService.rollDay(p);
     Set<String> locked = new HashSet<>(p.getStringSet("locked", new HashSet<String>()));
+    String msg = "";
     if (q.getMethod() == Method.POST) {
       try { q.parseBody(new HashMap<String, String>()); } catch (Exception e) { return page("Lỗi"); }
-      String act = q.getParms().get("a");
-      if ("show".equals(act)) { setHidden(false); return redirect(); }
-      if ("release".equals(act)) { AdminReceiver.release(c); setHidden(false); return redirect(); }
-      String pkg = q.getParms().get("p");
-      int m = 0;
-      try { m = Math.max(0, Math.min(600, Integer.parseInt(q.getParms().get("m")))); } catch (Exception e) {}
-      if (pkg != null) {
-        if (q.getParms().get("lock") != null) locked.add(pkg); else locked.remove(pkg);
-        p.edit().putStringSet("locked", locked).putLong("r_" + pkg, m * 60000L).apply();
+      String act = "" + q.getParms().get("a"), k = q.getParms().get("p");
+      if (act.equals("grant")) Adb.grant(c);
+      else if (act.equals("share")) {
+        p.edit().putLong("grantUntil", System.currentTimeMillis() + 120000).apply();
+        setHidden(false);
+        c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      } else if (act.equals("release")) {
+        if (p.getString("pin", "").equals(q.getParms().get("pin"))) { AdminReceiver.release(c); setHidden(false); }
+        else return page("<div class=c>PIN chưa đúng. <a href=/>Quay lại</a></div>");
+      } else if (act.equals("yes15") || act.equals("yes30")) {
+        String w = p.getString("ask", "");
+        locked.add(w);
+        p.edit().putStringSet("locked", locked).putLong("r_" + w, act.equals("yes15") ? 900000L : 1800000L).remove("ask").apply();
+      } else if (act.equals("no")) {
+        p.edit().putString("ask", "no").apply();
+      } else if (act.equals("tvlock")) {
+        p.edit().putBoolean("lockNow", !p.getBoolean("lockNow", false)).apply();
+      } else if (act.equals("msg")) {
+        String text = q.getParms().get("quick");
+        if (text == null) text = q.getParms().get("text");
+        if (text != null && text.trim().length() > 0)
+          p.edit().putString("msg", text.substring(0, Math.min(200, text.length()))).putString("msgRead", "Con chưa đọc").apply();
+      } else if (act.equals("more") || act.equals("less")) {
+        p.edit().putInt("limit", Math.max(0, Math.min(720, p.getInt("limit", 0) + (act.equals("more") ? 15 : -15)))).apply();
+      } else if (act.equals("clearlog")) {
+        p.edit().remove("log").apply();
+      } else if (act.equals("sched")) {
+        String r = "" + q.getParms().get("r"), from = "" + q.getParms().get("from"), to = "" + q.getParms().get("to");
+        if (from.matches("\\d\\d:\\d\\d") && to.matches("\\d\\d:\\d\\d"))
+          p.edit().putBoolean("so_" + r, q.getParms().get("on") != null).putString("sa_" + r, from).putString("sb_" + r, to).apply();
+      } else if (k != null) {
+        long left = p.getLong("r_" + k, 0);
+        if (act.equals("lock")) { if (!locked.remove(k)) locked.add(k); }
+        else { locked.add(k); left = Math.max(0, Math.min(36000000L, left + (act.equals("plus") ? 300000 : -300000))); }
+        p.edit().putStringSet("locked", locked).putLong("r_" + k, left).apply();
       }
       return redirect();
     }
-    StringBuilder h = new StringBuilder("<h2>Quản lý giờ xem</h2><p>PIN bố mẹ: <b>" + p.getString("pin", "") + "</b></p>");
-    h.append("<form method=post><button name=a value=show>Hiện lại app trên TV</button> <button name=a value=release>Cho phép gỡ app</button></form>");
     PackageManager pm = c.getPackageManager();
+    StringBuilder list = new StringBuilder();
+    long total = 0;
     for (Map.Entry<String, String> a : apps(pm).entrySet()) {
       String k = a.getKey();
-      long left = (p.getLong("r_" + k, 0) + 59999) / 60000;
-      h.append("<form method=post><b>").append(android.text.TextUtils.htmlEncode(a.getValue()))
-       .append("</b><br><input type=hidden name=p value='").append(k)
-       .append("'><label><input type=checkbox name=lock ").append(locked.contains(k) ? "checked" : "")
-       .append("> Khoá</label> · Cho xem <input type=number name=m min=0 max=600 value=").append(left)
-       .append("> phút <button>Lưu</button></form>");
+      long used = p.getLong("u_" + k, 0), left = (p.getLong("r_" + k, 0) + 59999) / 60000;
+      total += used;
+      boolean on = locked.contains(k);
+      list.append("<form method=post class=c><input type=hidden name=p value='").append(k)
+        .append("'><div class=row><div class=g><b>").append(android.text.TextUtils.htmlEncode(a.getValue()))
+        .append("</b><small>Đã xem hôm nay: ").append(used / 60000).append(" phút</small></div><button class='k")
+        .append(on ? " on" : "").append("' name=a value=lock aria-label='Khoá hoặc mở khoá'>").append(on ? "🔒" : "🔓")
+        .append("</button></div><div class=row><button name=a value=minus>−5</button><div class='g mid'>")
+        .append(on ? "Còn " + left + " phút" : "Không giới hạn").append("</div><button name=a value=plus>+5</button></div></form>");
     }
-    return page(h.toString());
+    String head = "<h2>Khoá Trẻ Em</h2><div class='c mid'>Tổng thời gian xem hôm nay<div class=big>" + total / 3600000 + " giờ " + total / 60000 % 60 + " phút</div>PIN bố mẹ: <b>" + p.getString("pin", "") + "</b></div>";
+    if (!Adb.granted(c)) head += "<form method=post class=c>App đang thiếu quyền nên chưa khoá được. Bấm cấp quyền, rồi chấp nhận hộp thoại trên TV.<button class=w name=a value=grant>Cấp quyền còn thiếu</button></form>";
+    StringBuilder sch = new StringBuilder("<h2>Hẹn giờ khoá tự động</h2>");
+    for (String[] r : MonitorService.RULES)
+      sch.append("<form method=post class=c><input type=hidden name=r value=").append(r[0])
+        .append("><label class=row><b class=g>").append(r[1]).append("</b><input type=checkbox name=on ")
+        .append(p.getBoolean("so_" + r[0], false) ? "checked" : "").append("> Bật</label><div class=row>Khoá <input type=time required name=from value=")
+        .append(p.getString("sa_" + r[0], r[3])).append("> Mở <input type=time required name=to value=")
+        .append(p.getString("sb_" + r[0], r[4])).append("></div><small>").append(r[2]).append("</small><button class=w name=a value=sched>Lưu</button></form>");
+    String top = "", w = p.getString("ask", ""), tp = MonitorService.topic(p);
+    if (w.length() > 0 && !w.equals("no"))
+      top = "<form method=post class=c><b>Bé xin xem thêm: " + android.text.TextUtils.htmlEncode(apps(pm).containsKey(w) ? apps(pm).get(w) : w)
+        + "</b><button class=w name=a value=yes15>Cho 15 phút</button><button class=w name=a value=yes30>Cho 30 phút</button><button class=w name=a value=no>Chưa được</button></form>";
+    sch.append("<div class=c><b>Nhận thông báo</b><br>Cài app ntfy rồi đăng ký chủ đề:<br><small style='word-break:break-all;user-select:all'>")
+      .append(tp).append("</small><a href='ntfy://ntfy.sh/").append(tp).append("'>Mở trong ntfy</a></div>");
+    String foot = "<form method=post class=c><b>Quản lý</b><button class=w name=a value=share>Cấp quyền quản lý</button></form><form method=post class=c><b>Gỡ ứng dụng</b><input name=pin inputmode=numeric placeholder='Nhập PIN'><button class=w name=a value=release>Cho phép gỡ</button></form>";
+    return page(top + head + remote(p, pm) + list + sch + foot);
+  }
+  static String remote(SharedPreferences p, PackageManager pm) {
+    Map<String, String> names = apps(pm);
+    String front = p.getString("front", "");
+    int limit = p.getInt("limit", 0);
+    StringBuilder h = new StringBuilder("<form method=post class=c>");
+    h.append(names.containsKey(front) ? "🟢 Đang mở " + android.text.TextUtils.htmlEncode(names.get(front)) : "Không mở ứng dụng nào")
+      .append("<button class=w name=a value=tvlock>").append(p.getBoolean("lockNow", false) ? "Mở khoá tivi" : "Khoá tivi ngay").append("</button></form>");
+    h.append("<form method=post class=c><b>Gửi lời nhắn lên tivi</b><input type=hidden name=a value=msg><input name=text maxlength=200 placeholder='Nhập lời nhắn'><button class=w>Gửi</button>");
+    for (String s : new String[]{"Ăn cơm thôi con", "Đến giờ học bài rồi", "Nghỉ mắt một chút nhé", "Con giỏi lắm!"})
+      h.append("<button name=quick value='").append(s).append("'>").append(s).append("</button> ");
+    h.append("<small>").append(p.getString("msgRead", "")).append("</small></form>");
+    h.append("<form method=post class=c><b>Giới hạn tổng mỗi ngày</b><div class=row><button name=a value=less>−15</button><div class='g mid'>")
+      .append(limit == 0 ? "Không giới hạn" : limit + " phút").append("</div><button name=a value=more>+15</button></div></form>");
+    String log = p.getString("log", "").trim();
+    if (log.length() > 0)
+      h.append("<form method=post class=c><b>Con mở ứng dụng bị khoá</b><small>").append(android.text.TextUtils.htmlEncode(log).replace("\n", "<br>"))
+        .append("</small><button class=w name=a value=clearlog>Xoá hết</button></form>");
+    return h.toString();
   }
   static Map<String, String> apps(PackageManager pm) {
     Map<String, String> m = new LinkedHashMap<>();
@@ -79,6 +148,10 @@ public class Web extends NanoHTTPD {
   }
   static Response page(String b) {
     return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8",
-      "<meta charset=utf-8><meta name=viewport content='width=device-width'><style>body{font-family:sans-serif;margin:16px}form{border-bottom:1px solid #ccc;padding:10px 0}input[type=number]{width:60px}</style>" + b);
+      "<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>"
+      + "body{font-family:sans-serif;margin:0;padding:16px;min-height:100vh;color:#3b1d00;background:radial-gradient(circle at 10% 10%,#ffd08a,transparent 45%),radial-gradient(circle at 90% 60%,#ff5e3a,transparent 50%),#ff8a1f fixed}"
+      + "h2{color:#fff;text-align:center}.c{display:block;margin:0 0 14px;padding:16px;border-radius:26px;background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.8);box-shadow:inset 0 1px 8px #fff,0 8px 24px rgba(120,45,0,.25);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%)}"
+      + ".row{display:flex;align-items:center;gap:10px;margin:4px 0}.g{flex:1}.mid{text-align:center}.big{font-size:32px;font-weight:bold;margin:6px}small{display:block;opacity:.7}"
+      + "button,input{font-size:18px;min-height:48px;min-width:56px;border-radius:24px;border:1px solid #fff;background:rgba(255,255,255,.7);color:#3b1d00}.on{background:#e8710a;color:#fff}input[type=time]{flex:1;min-width:0}input[type=checkbox]{min-height:0;min-width:0;width:24px;height:24px}.w,input[name=pin],input[name=text]{display:block;width:100%;box-sizing:border-box;margin-top:10px;padding:0 14px}</style>" + b);
   }
 }
