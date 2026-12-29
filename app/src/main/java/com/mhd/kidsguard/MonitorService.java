@@ -30,6 +30,19 @@ public class MonitorService extends Service {
     h.post(tick);
   }
   String cls = ""; View guard; long allowUntil;
+  java.util.Set<String> appScreens;
+  boolean appScreen(String pkg, String name) {
+    if (appScreens == null) {
+      appScreens = new java.util.HashSet<>();
+      for (String action : new String[]{"android.settings.APPLICATION_SETTINGS", "android.settings.MANAGE_APPLICATIONS_SETTINGS",
+          "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"})
+        for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(new Intent(action), 0)) {
+          appScreens.add(r.activityInfo.packageName + "/" + r.activityInfo.name);
+          if (r.activityInfo.targetActivity != null) appScreens.add(r.activityInfo.packageName + "/" + r.activityInfo.targetActivity);
+        }
+    }
+    return appScreens.contains(pkg + "/" + name);
+  }
   void closeGuard(boolean ok) {
     drop(guard); guard = null; cls = ""; if (!ok) front = "";
     if (ok) allowUntil = SystemClock.elapsedRealtime() + 300000;
@@ -84,6 +97,10 @@ public class MonitorService extends Service {
       }
       if (guard != null) return;
       if (on && cls.contains("Uninstall") && p.contains("pin") && now > allowUntil) { askPin(p.getString("pin", ""), "Nhập PIN bố mẹ để gỡ ứng dụng\n"); return; }
+      if (p.getBoolean("relock", false)) { allowUntil = 0; p.edit().remove("relock").apply(); }
+      if (on && p.contains("pin") && now > allowUntil && p.getBoolean("lockApps", true) && appScreen(front, cls)) {
+        askPin(p.getString("pin", ""), "Nhập PIN bố mẹ để quản lý ứng dụng\n"); return;
+      }
       String pkg0 = front.toLowerCase(java.util.Locale.US);
       if (pkg0.contains("settings") || pkg0.contains("securitycenter") || pkg0.contains("appmanager")) {
         if (!cls.isEmpty() && !cls.equals(p.getString("lastSettings", ""))) p.edit().putString("lastSettings", cls).apply();
