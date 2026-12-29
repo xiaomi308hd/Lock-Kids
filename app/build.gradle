@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
   namespace 'com.mhd.kidsguard'
   compileSdk 34
-  defaultConfig { applicationId 'com.mhd.kidsguard'; minSdk 22; targetSdk 28; versionCode 4; versionName '0.6' }
+  defaultConfig { applicationId 'com.mhd.kidsguard'; minSdk 22; targetSdk 28; versionCode 5; versionName '0.7' }
   signingConfigs { debug {
     def pw = System.getenv('KEYSTORE_PASSWORD')
     if (pw) { storeFile file('release.keystore'); storePassword pw; keyAlias 'tvtime'; keyPassword pw }

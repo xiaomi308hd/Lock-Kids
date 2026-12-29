@@ -12,6 +12,7 @@ public class Web extends NanoHTTPD {
     expires = System.currentTimeMillis() + 120000;
     return token = UUID.randomUUID().toString();
   }
+  static int fails; static long blockedUntil;
   public synchronized Response serve(IHTTPSession q) {
     SharedPreferences p = c.getSharedPreferences("s", 0);
     String t = q.getParms().get("t");
@@ -22,17 +23,35 @@ public class Web extends NanoHTTPD {
       SharedPreferences.Editor e = p.edit().putStringSet("sessions", ids).putString("pending", t).remove("session");
       if (!p.contains("pin")) e.putString("pin", String.valueOf(100000 + new java.security.SecureRandom().nextInt(900000)));
       e.apply();
-      Response r = redirect();
-      r.addHeader("Set-Cookie", "s=" + t + "; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax");
-      return r;
+      return signIn(t);
     }
     String id = q.getCookies().read("s");
-    if (id == null || !ids.contains(id)) return page("<div class=c>Hãy quét mã QR trên TV</div>");
+    String key = q.getParms().get("k");
+    if (key != null && ids.contains(key)) id = key;
+    if (id == null || !ids.contains(id)) {
+      String note = "Nhập PIN bố mẹ để vào trang quản lý, hoặc quét mã QR trên TV.";
+      if (q.getMethod() == Method.POST && p.contains("pin")) {
+        try { q.parseBody(new HashMap<String, String>()); } catch (Exception e) { return page("Lỗi tải dữ liệu"); }
+        if (System.currentTimeMillis() < blockedUntil) note = "Sai quá nhiều lần. Đợi 5 phút rồi thử lại.";
+        else if (p.getString("pin", "").equals(q.getParms().get("pin"))) {
+          fails = 0;
+          String fresh = UUID.randomUUID().toString();
+          ids.add(fresh);
+          p.edit().putStringSet("sessions", ids).apply();
+          return signIn(fresh);
+        } else {
+          note = "PIN chưa đúng.";
+          if (++fails >= 5) { fails = 0; blockedUntil = System.currentTimeMillis() + 300000; }
+        }
+      }
+      return page("<form method=post action=/ class=c>" + note + "<input name=pin type=password inputmode=numeric placeholder='PIN bố mẹ'><button class=w>Đăng nhập</button></form>");
+    }
     Object pend = p.getAll().get("pending");
     if (id.equals(pend)) {
       p.edit().remove("pending").putBoolean("paired", true).putLong("grantUntil", 0).apply();
       setHidden(true);
     }
+    if (key == null && q.getMethod() == Method.GET) return signIn(id);
     MonitorService.rollDay(p);
     Set<String> locked = new HashSet<>(p.getStringSet("locked", new HashSet<String>()));
     String msg = "";
@@ -92,6 +111,10 @@ public class Web extends NanoHTTPD {
         String r = "" + q.getParms().get("r"), from = "" + q.getParms().get("from"), to = "" + q.getParms().get("to");
         if (from.matches("\\d\\d:\\d\\d") && to.matches("\\d\\d:\\d\\d"))
           p.edit().putBoolean("so_" + r, q.getParms().get("on") != null).putString("sa_" + r, from).putString("sb_" + r, to).apply();
+      } else if (act.equals("lockapps")) {
+        p.edit().putBoolean("lockApps", !p.getBoolean("lockApps", true)).apply();
+      } else if (act.equals("locksettings")) {
+        p.edit().putBoolean("lockSettings", !p.getBoolean("lockSettings", false)).apply();
       } else if (k != null) {
         long left = p.getLong("r_" + k, 0);
         if (act.equals("lock")) { if (!locked.remove(k)) locked.add(k); }
@@ -100,7 +123,7 @@ public class Web extends NanoHTTPD {
         }
         p.edit().putStringSet("locked", locked).putLong("r_" + k, left).apply();
       }
-      return redirect();
+      return signIn(id);
     }
     PackageManager pm = c.getPackageManager();
     StringBuilder list = new StringBuilder();
@@ -140,7 +163,11 @@ public class Web extends NanoHTTPD {
     sch.append("<div class=c><b>Nhận thông báo</b><br>Cài app ntfy rồi đăng ký chủ đề:<br><small style='word-break:break-all;user-select:all'>")
       .append(tp).append("</small><a href='ntfy://ntfy.sh/").append(tp).append("'>Mở trong ntfy</a></div>");
     String foot = "<form method=post class=c><b>Quản lý</b><button class=w name=a value=share>Cấp quyền quản lý</button></form><form method=post class=c><b>Gỡ ứng dụng</b><input name=pin inputmode=numeric placeholder='Nhập PIN'><button class=w name=a value=release>Cho phép gỡ</button></form>";
-    return page(top + head + remote(p, pm) + list + sch + foot);
+    String guardCard = "<form method=post class=c><b>Bảo vệ Cài đặt hệ thống</b><button class=w name=a value=lockapps>"
+      + (p.getBoolean("lockApps", true) ? "🔒" : "🔓") + " Quản lý ứng dụng</button><button class=w name=a value=locksettings>"
+      + (p.getBoolean("lockSettings", false) ? "🔒" : "🔓") + " Toàn bộ Cài đặt</button><small>Màn hình Cài đặt gần nhất: "
+      + android.text.TextUtils.htmlEncode(p.getString("lastSettings", "chưa có")) + "</small></form>";
+    return page(top + head + remote(p, pm) + list + guardCard + sch + foot);
   }
   static String remote(SharedPreferences p, PackageManager pm) {
     Map<String, String> names = apps(pm);
@@ -177,9 +204,14 @@ public class Web extends NanoHTTPD {
       hidden ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED : PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
       PackageManager.DONT_KILL_APP);
   }
+  static Response signIn(String id) {
+    Response r = redirect();
+    r.addHeader("Location", "/?k=" + id);
+    r.addHeader("Set-Cookie", "s=" + id + "; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax");
+    return r;
+  }
   static Response redirect() {
     Response r = newFixedLengthResponse(Response.Status.REDIRECT_SEE_OTHER, "text/plain", "");
-    r.addHeader("Location", "/");
     return r;
   }
   static Response page(String b) {
@@ -188,6 +220,6 @@ public class Web extends NanoHTTPD {
       + "body{font-family:sans-serif;margin:0;padding:16px;min-height:100vh;color:#3b1d00;background:radial-gradient(circle at 10% 10%,#ffd08a,transparent 45%),radial-gradient(circle at 90% 60%,#ff5e3a,transparent 50%),#ff8a1f fixed}"
       + "h2{color:#fff;text-align:center}.c{display:block;margin:0 0 14px;padding:16px;border-radius:26px;background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.8);box-shadow:inset 0 1px 8px #fff,0 8px 24px rgba(120,45,0,.25);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%)}"
       + ".row{display:flex;align-items:center;gap:10px;margin:4px 0}.g{flex:1}.mid{text-align:center}.big{font-size:32px;font-weight:bold;margin:6px}small{display:block;opacity:.7}"
-      + "button,input{font-size:18px;min-height:48px;min-width:56px;border-radius:24px;border:1px solid #fff;background:rgba(255,255,255,.7);color:#3b1d00}.on{background:#e8710a;color:#fff}input[type=time]{flex:1;min-width:0}input[type=checkbox]{min-height:0;min-width:0;width:24px;height:24px}.w,input[name=pin],input[name=text]{display:block;width:100%;box-sizing:border-box;margin-top:10px;padding:0 14px}.w{background:linear-gradient(135deg,#ffe6a8,#ffc65b);color:#713000;font-weight:700;border-color:#ffcf73}input[type=file]{display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:8px;background:rgba(255,255,255,.72);color:#713000}button:active{transform:scale(.98)}h2{text-shadow:0 2px 8px rgba(130,55,0,.28)}</style>" + b);
+      + "button,input{font-size:18px;min-height:48px;min-width:56px;border-radius:24px;border:1px solid #fff;background:rgba(255,255,255,.7);color:#3b1d00}.on{background:#e8710a;color:#fff}input[type=time]{flex:1;min-width:0}input[type=checkbox]{min-height:0;min-width:0;width:24px;height:24px}.w,input[name=pin],input[name=text]{min-height:48px;display:block;width:100%;box-sizing:border-box;margin-top:10px;padding:0 14px}.w{background:linear-gradient(135deg,#ffe6a8,#ffc65b);color:#713000;font-weight:700;border-color:#ffcf73}input[type=file]{display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:8px;background:rgba(255,255,255,.72);color:#713000}button:active{transform:scale(.98)}h2{text-shadow:0 2px 8px rgba(130,55,0,.28)}</style>" + b);
   }
 }

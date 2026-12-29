@@ -31,15 +31,14 @@ public class MonitorService extends Service {
   }
   String cls = ""; View guard; long allowUntil;
   void closeGuard(boolean ok) {
-    drop(guard); guard = null; cls = "";
-    if (ok) allowUntil = SystemClock.elapsedRealtime() + 60000;
+    drop(guard); guard = null; cls = ""; if (!ok) front = "";
+    if (ok) allowUntil = SystemClock.elapsedRealtime() + 300000;
     else startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
   }
-  void askPin(final String pin) {
+  void askPin(final String pin, final String title) {
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL); box.setGravity(Gravity.CENTER); box.setBackgroundColor(0xFFC65A00);
     final TextView t = new TextView(this);
-    final String title = "Nhập PIN bố mẹ để gỡ ứng dụng\n";
     t.setText(title); t.setTextSize(26); t.setTextColor(Color.WHITE); t.setGravity(Gravity.CENTER);
     box.addView(t);
     GridLayout g = new GridLayout(this); g.setColumnCount(3);
@@ -84,7 +83,16 @@ public class MonitorService extends Service {
           getPackageManager().setComponentEnabledSetting(new ComponentName(MonitorService.this, "com.mhd.kidsguard.Launcher"), 2, 1);
       }
       if (guard != null) return;
-      if (on && cls.contains("Uninstall") && p.contains("pin") && now > allowUntil) { askPin(p.getString("pin", "")); return; }
+      if (on && cls.contains("Uninstall") && p.contains("pin") && now > allowUntil) { askPin(p.getString("pin", ""), "Nhập PIN bố mẹ để gỡ ứng dụng\n"); return; }
+      String pkg0 = front.toLowerCase(java.util.Locale.US);
+      if (pkg0.contains("settings") || pkg0.contains("securitycenter") || pkg0.contains("appmanager")) {
+        if (!cls.isEmpty() && !cls.equals(p.getString("lastSettings", ""))) p.edit().putString("lastSettings", cls).apply();
+        boolean apps = cls.toLowerCase(java.util.Locale.US).matches(".*(appsactivity|appmanag|manageapp|installedapp|appinfo|appdetail|applications).*");
+        if (on && p.contains("pin") && now > allowUntil
+            && (p.getBoolean("lockSettings", false) || (apps && p.getBoolean("lockApps", true)))) {
+          askPin(p.getString("pin", ""), "Nhập PIN bố mẹ để vào Cài đặt\n"); return;
+        }
+      }
       java.util.Set<String> locked = p.getStringSet("locked", new java.util.HashSet<String>());
       remote(p);
       if (cover != null) {
